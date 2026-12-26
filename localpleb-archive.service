@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up and verify public NIP-85/89 snapshots
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/nostr-relay
+EnvironmentFile=-%h/.config/localpleb-archive.conf
+ExecStart=/usr/bin/python3 -B archive.py backup %h/.local/share/localpleb-assertions $SOURCE
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=400

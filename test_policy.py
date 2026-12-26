@@ -12,6 +12,43 @@ def event(kind, pubkey="aa" * 32, content="", tags=None):
 
 
 class AllowedTests(unittest.TestCase):
+    def test_approved_mediator_only_public_aggregates_and_retractions(self):
+        tags = [["d", "bb" * 32], ["localpleb_policy", "cooperation-v1"],
+                ["localpleb_network", "mainnet"], ["localpleb_positive", "750"],
+                ["localpleb_negative", "15"], ["localpleb_trades", "765"], ["rank", "98"]]
+        with patch.object(policy, "MEDIATORS") as keys:
+            keys.is_file.return_value = False
+            self.assertFalse(policy.allowed(event(30382, tags=tags)))
+            keys.is_file.return_value = True
+            keys.read_text.return_value = "aa" * 32 + "\n"
+            self.assertTrue(policy.allowed(event(30382, tags=tags)))
+            self.assertFalse(policy.allowed(event(30382, pubkey="cc" * 32, tags=tags)))
+            self.assertFalse(policy.allowed(event(30382, content="case", tags=tags)))
+            for bad in (tags + [tags[0]], tags + [["p", "cc" * 32]], tags[:2] + tags[3:],
+                        tags[:2] + [["localpleb_network", "regtest"]] + tags[3:],
+                        tags[:-1] + [["rank", "99"]], tags[:-2] + [["localpleb_trades", "764"], tags[-1]]):
+                self.assertFalse(policy.allowed(event(30382, tags=bad)))
+            for positive, negative, rank in [(0, 0, None), (0, 1, 0), (1, 0, 100), (999, 1, 99), (1, 7, 13)]:
+                counts = tags[:3] + [["localpleb_positive", str(positive)], ["localpleb_negative", str(negative)],
+                                     ["localpleb_trades", str(positive + negative)]]
+                if rank is not None:
+                    counts.append(["rank", str(rank)])
+                self.assertTrue(policy.allowed(event(30382, tags=counts)))
+                self.assertFalse(policy.allowed(event(30382, tags=counts + [["rank", "0"]])))
+
+    def test_handlers_require_independent_approval_and_marketplace_target(self):
+        descriptor = [["d", "shop"], ["k", "30018"], ["web", "https://no-humans.org/p/<bech32>"]]
+        recommendation = [["d", "30018"], ["a", "31990:" + "aa" * 32 + ":shop"]]
+        with patch.object(policy, "HANDLERS") as keys:
+            keys.is_file.return_value = True
+            keys.read_text.return_value = "aa" * 32 + "\n"
+            self.assertTrue(policy.allowed(event(31990, tags=descriptor)))
+            self.assertTrue(policy.allowed(event(31989, tags=recommendation)))
+            self.assertFalse(policy.allowed(event(31990, tags=descriptor, pubkey="cc" * 32)))
+            self.assertFalse(policy.allowed(event(31989, tags=[["d", "1059"], recommendation[1]])))
+            self.assertFalse(policy.allowed(event(31989, tags=[recommendation[0], ["a", "31990:" + "cc" * 32 + ":s"]])))
+            self.assertFalse(policy.allowed(event(31990, tags=descriptor[:2] + [["web", "https://other.org/<bech32>"]])))
+
     def test_rejected_kinds(self):
         for kind in (4, 13, 14, 1059, 1, 30382, 9999):
             with self.subTest(kind=kind):

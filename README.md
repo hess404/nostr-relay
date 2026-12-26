@@ -128,7 +128,9 @@ filters WebSocket writes:
 | 30017 / 30018 | Stalls and products with matching `d` and JSON `id` |
 | 5 | Listing deletion requests with a marketplace `k` and `a` or `e` target |
 | 10050 | Public inbox discovery, empty content and secure relay URLs |
-| All other kinds | Rejected, including legacy DMs (4), seals (13), chat messages (14), gift wraps (1059), private escrow and test scores (30382) |
+| 30382 | NIP-85 public trader aggregates only, signed by an approved mediator |
+| 31989 / 31990 | NIP-89 marketplace recommendations and web handlers from approved app publishers |
+| All other kinds | Rejected, including legacy DMs (4), seals (13), chat messages (14), gift wraps (1059) and private escrow |
 
 Accepted publications are rate-limited per author and globally (see
 Limits); excess events are rejected with `rate-limited`.
@@ -140,6 +142,102 @@ to sellers. Use a separate inbox relay for messaging. No AUTH or mining
 is required. The policy filters kinds, not sensitive text in public fields.
 Do not import arbitrary files with `strfry import`; direct database tools
 are outside the network write policy.
+
+### Public reputation and application discovery
+
+Anyone can read the signed scores, including their negative counts. This is
+not a review endpoint. The mediator rebuilds totals from verified escrow
+outcomes and existing settlement records, **never** by incrementing the last
+relay total. No additional ratings database or signing key. A relay signature
+check authenticates the publisher, not the underlying trade or its network.
+
+Install `mediators.allow` and `handlers.allow` in the checkout on the relay
+and each backup host. One lowercase 64-hex **public** key per line. Never
+copy an nsec, operator home, evidence or wallet to the relay. Missing or
+empty files deny that class of writes. Keep the two roles separate.
+The plugin rereads the files for each relevant write. Revoking an issuer
+stops new publications; it does not erase previously distributed data.
+
+For NIP-85 use the selected mediator's **Nostr** public key. Query:
+
+```json
+["REQ","scores",{"kinds":[30382],"authors":["<mediator hex>"],"#d":["<trader hex>"]}]
+```
+
+Send `["CLOSE","scores"]` after EOSE. Verify the event ID, signature,
+expected issuer and tags locally. Select the newest valid event per
+issuer and trader (lowest event ID on ties), not a sum across relays.
+Reject future or stale (>30 days) scores. The relay itself keeps the last
+addressable event in LMDB until replacement.
+
+The accepted profile uses empty content and these exact two-element tags:
+
+```json
+[["d","<trader hex>"],["localpleb_policy","cooperation-v1"],
+ ["localpleb_network","mainnet"],["localpleb_positive","750"],
+ ["localpleb_negative","15"],["localpleb_trades","765"],["rank","98"]]
+```
+
+`localpleb_*` are application extensions. Trades = positive + negative.
+Round the positive percentage half up, capped at 99 if any loss exists.
+Zero trades retracts the score: omit `rank`. No orders, counterparties,
+payment details, messages or extra tags. The signed mainnet marker is
+mandatory here. Existing Regtest events lack it and cannot be forwarded.
+Do not relabel a test event. The current pilot does **not** sign live
+scores. A future live publisher must verify mainnet settlements, enrollment
+and reorgs before signing with that marker. Counts reveal trading activity.
+
+For NIP-89, allow an independent application publisher only after its web
+handler exists. Descriptors need one `d`, `k` values 30017/30018 and HTTPS
+`web` URLs on `no-humans.org` containing `<bech32>`. Recommendations use
+`d` equal to the supported kind and `a` references to approved `31990`
+coordinates with optional `wss://nostr.read-books.org/` and `web` hints.
+Discovery never grants payment authority or mediator trust.
+
+### Signed snapshot backup and recovery
+
+From this checkout run `python3 -B archive.py backup "$HOME/.local/share/localpleb-assertions"`.
+It scans only 30382/31989/31990 in a read transaction (no WebSocket page
+limit), checks the local publisher policy and imports into a disposable
+strfry database **with signature verification**. The reread must match every
+event. Identical snapshots share one SHA-256-named JSONL file; `latest`
+records the filename and successful check time. Files are not pruned.
+Keep prior snapshots and approved public keys separately. Inspect disk use
+and `latest` regularly: this is a snapshot, not a history of every change.
+
+Install on the relay and an independent machine with strfry, the same
+policy and public allowlists, using a checkout at `~/nostr-relay`:
+
+```sh
+mkdir -p ~/.config/systemd/user
+install -m644 localpleb-archive.{service,timer} ~/.config/systemd/user/
+# On the independent host ONLY, put SOURCE=--source followed by a space
+# and the known SSH alias (e.g. SOURCE="--source blackbox") in
+# ~/.config/localpleb-archive.conf. The SSH account needs read access.
+systemctl --user daemon-reload
+systemctl --user enable --now localpleb-archive.timer
+systemctl --user start localpleb-archive.service
+journalctl --user -u localpleb-archive.service -n 5
+```
+
+The second machine pulls the current signed events via SSH. It must be
+online with a running user manager and noninteractive host-verified SSH.
+When restoring after loss, select a known-good snapshot **before** the
+loss; a new empty snapshot never overwrites a nonempty one.
+
+```sh
+dir="$HOME/.local/share/localpleb-assertions"
+read -r file timestamp < "$dir/latest"
+python3 -B archive.py restore "$dir/$file" /private/new-offline-drill
+```
+
+Use a new directory. A failed drill is not a valid restore. The restore
+does not touch the running database, submit transactions or re-sign data.
+To rebuild a replacement market, import only the verified JSONL into its
+offline strfry database with `bin/strfry --config=strfry.conf import < "$dir/$file"`.
+Recheck signed IDs before switching traffic. This subset does **not**
+back up listings, private records or keys. Use the full backup below for
+the rest of the relay and independent escrow backups for settlement data.
 
 ## Limits
 

@@ -4,12 +4,79 @@
 import json
 from collections import OrderedDict
 from pathlib import Path
+import re
 import sys
 from time import monotonic
+from urllib.parse import urlsplit
 
 
 SELLERS = Path("sellers.allow")
 LISTINGS = (30017, 30018)
+MEDIATORS = Path("mediators.allow")
+HANDLERS = Path("handlers.allow")
+PUBLIC_KINDS = (30382, 31989, 31990)
+KEY = re.compile("[0-9a-f]{64}")
+IDENTIFIER = re.compile("[a-zA-Z0-9_.-]{1,100}")
+
+
+def approved(path, key):
+    return KEY.fullmatch(key) and path.is_file() and key in path.read_text().splitlines()
+
+
+def assertion(event):
+    # Public and practice assertions must be distinguishable even with the same mediator.
+    tags = event["tags"]
+    if event["content"] or any(len(t) != 2 for t in tags):
+        return False
+    values = dict(tags)
+    if (len(values) != len(tags) or not KEY.fullmatch(values.get("d", "")) or
+            values["d"] == event["pubkey"] or values.get("localpleb_policy") != "cooperation-v1" or
+            values.get("localpleb_network") != "mainnet"):
+        return False
+    counts = [values.get("localpleb_" + name, "") for name in ("positive", "negative")]
+    if not all(re.fullmatch("0|[1-9][0-9]{0,9}", c) for c in counts):
+        return False
+    positive, negative = map(int, counts)
+    trades = positive + negative
+    if max(positive, negative) > 2147483647 or values.get("localpleb_trades") != str(trades):
+        return False
+    if not trades:
+        return len(tags) == 6 and "rank" not in values
+    rank = 100 if not negative else min(99, (100 * positive + trades // 2) // trades)
+    return len(tags) == 7 and values.get("rank") == str(rank)
+
+
+def handler(event):
+    tags = event["tags"]
+    if not all(len(t) >= 2 for t in tags):
+        return False
+    identifiers = [t[1] for t in tags if t[0] == "d"]
+    if len(identifiers) != 1 or not IDENTIFIER.fullmatch(identifiers[0]):
+        return False
+    listing_kinds = {str(k) for k in LISTINGS}
+    if event["kind"] == 31989:
+        if event["content"] or identifiers[0] not in listing_kinds or len(tags) < 2:
+            return False
+        for tag in tags:
+            if tag[0] == "d":
+                continue
+            parts = tag[1].split(":")
+            if (tag[0] != "a" or len(parts) != 3 or parts[0] != "31990" or
+                    not approved(HANDLERS, parts[1]) or not IDENTIFIER.fullmatch(parts[2]) or
+                    tag[2:] not in ([], ["wss://nostr.read-books.org/"], ["wss://nostr.read-books.org/", "web"])):
+                return False
+        return True
+    kinds = {t[1] for t in tags if t[0] == "k"}
+    urls = [t[1] for t in tags if t[0] == "web"]
+    if not kinds or not kinds <= listing_kinds or not urls:
+        return False
+    if any(t[0] not in ("d", "k", "web") for t in tags):
+        return False
+    for url in urls:
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or parsed.netloc != "no-humans.org" or "<bech32>" not in url:
+            return False
+    return not event["content"] or isinstance(json.loads(event["content"]), dict)
 
 
 class PublicationLimits:
@@ -36,6 +103,10 @@ class PublicationLimits:
 def allowed(event):
     kind = event["kind"]
     tags = event["tags"]
+    if kind == 30382:
+        return bool(approved(MEDIATORS, event["pubkey"]) and assertion(event))
+    if kind in (31989, 31990):
+        return bool(approved(HANDLERS, event["pubkey"]) and handler(event))
     if kind == 10050:
         # Buyers also need to advertise public inbox locations, never the messages.
         return event["content"] == "" and all(

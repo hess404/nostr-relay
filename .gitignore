@@ -5,6 +5,9 @@
 /sellers.allow
 *.jsonl
 *.mdb
+/mediators.allow
+/handlers.allow
+__pycache__/
 
 # --- OS ---
 .DS_Store
