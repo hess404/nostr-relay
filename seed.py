@@ -24,6 +24,7 @@ async def publish(path, port=7788):
                 if response[:3] != ["OK", wire["id"], True]:
                     raise SystemExit(f"Listing at line {number} not accepted; {count} already acknowledged")
                 count += 1
+                await asyncio.sleep(0.25)
     print(f"{count} signed stalls and products acknowledged by {target}")
 
 

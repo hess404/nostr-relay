@@ -86,8 +86,8 @@ if __name__ == "__main__":
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         config = (ROOT / "strfry.conf").read_text()
-        assert 'bind = "127.0.0.1"' in config and "port = 7788" in config
-        (work / "strfry.conf").write_text(config.replace("port = 7788", f"port = {port}"))
+        assert 'bind = "127.0.0.1"' in config and "port = 7789" in config
+        (work / "strfry.conf").write_text(config.replace("port = 7789", f"port = {port}"))
         for restart in (False, True):
             asyncio.run(check(work, port, restart))
         print("PASS: NIP-11, signed listings, policy, persistence and deletion request")

@@ -1,0 +1,15 @@
+[Unit]
+Description=Nostr marketplace reverse proxy
+Wants=localpleb-market.service
+After=localpleb-market.service
+
+[Service]
+RuntimeDirectory=localpleb-proxy
+ExecStart=%h/nostr-relay/bin/nginx -e stderr -p %t/localpleb-proxy/ -c %h/nostr-relay/nginx.conf -g 'daemon off;'
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target
