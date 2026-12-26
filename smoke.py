@@ -38,7 +38,7 @@ async def check(work, port, restart):
             try:
                 req = Request(f"http://127.0.0.1:{port}/", headers={"Accept": "application/nostr+json"})
                 with urlopen(req, timeout=2) as response:
-                    assert json.load(response)["name"] == "LocalPleb Market"
+                    assert json.load(response)["name"] == "nostr.read-books.org"
                 break
             except OSError:
                 await asyncio.sleep(0.05)

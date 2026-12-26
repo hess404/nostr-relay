@@ -24,7 +24,7 @@ Check from another terminal:
 curl -fsS -H 'Accept: application/nostr+json' http://127.0.0.1:7788/ | python3 -m json.tool
 ```
 
-Expect `LocalPleb Market` and NIP-11 limits. For a detached session use
+Expect `nostr.read-books.org` and NIP-11 limits. For a detached session use
 `screen -dmS market-relay ./relay` **instead of** the foreground command.
 Reattach with `screen -r market-relay`. Do not run two instances on the same database.
 
