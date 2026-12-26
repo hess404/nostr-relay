@@ -1,0 +1,13 @@
+[Unit]
+Description=LocalPleb marketplace Nostr relay
+
+[Service]
+WorkingDirectory=%h/nostr-relay
+ExecStart=%h/nostr-relay/relay
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
