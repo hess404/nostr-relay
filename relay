@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+umask 077
+if [ ! -x bin/strfry ]; then
+    echo "Build strfry first: ./build.sh" >&2
+    exit 1
+fi
+test -x ./policy.py || { echo "Missing executable policy.py" >&2; exit 1; }
+mkdir -p data
+exec ./bin/strfry --config=./strfry.conf relay
