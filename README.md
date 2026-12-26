@@ -1,7 +1,7 @@
 # nostr.read-books.org marketplace relay
 
 One persistent [strfry](https://github.com/hoytech/strfry) relay for public
-marketplace events, fronted by a hardened nginx reverse proxy. No Bitcoin
+marketplace events and a separate encrypted inbox behind nginx. No Bitcoin
 node, wallet, mediator, `.env`, GitHub token or LocalPleb checkout is
 needed to run it.
 
@@ -13,7 +13,43 @@ LAN listener. No router port forwarding is required.
 
 ```text
 HTTPS / WSS -> No-IP (TLS termination) -> nginx 127.0.0.1:7788
-            -> strfry 127.0.0.1:7789 -> write policy -> LMDB data/
+            /      -> strfry 127.0.0.1:7789 -> write policy -> LMDB data/
+            /inbox -> LocalPleb Inbox 127.0.0.1:7790 -> separate SQLite store
+```
+
+## LocalPleb Inbox
+
+The exact endpoint is `wss://nostr.read-books.org/inbox` (no trailing
+slash). It accepts public replaceable kind 10050 lists and signed kind
+1059 gift wraps. Only the recipient can subscribe to its own `#p` filter:
+unauthenticated reads receive `AUTH` and `CLOSED`. Answer with kind 22242
+bound to the full inbox URL and challenge, wait for matching `OK`, then
+resubscribe. Writes do not require sender AUTH. COUNT, broad reads,
+plaintext messages, marketplace events and AUTH as EVENT are not supported.
+The aggregate write bucket starts at 60, refills at 10/s, and requests
+4/8/12 proof bits on gift wraps under pressure.
+
+Gift wraps expire at the earlier of first receipt plus 30 days and a signed
+NIP-40 expiration. Duplicate submissions do not extend the deadline. Expired
+rows are excluded immediately and purged every minute while running.
+The store is `~/.local/share/localpleb-inbox/delivery.sqlite3`, separate
+from the marketplace database and its archive. Do not back up this spool
+with the market. List announcements are not subject to the wrap TTL.
+The server sees recipient keys, timing, connection metadata and encrypted
+payload sizes. This is delivery storage, not a wallet recovery service.
+
+On the remote Linux x86-64 host with Python 3.12 and websockets 10.4:
+
+```sh
+python3 -m pip install --target .build/inbox-python --no-deps --only-binary=:all: \
+  --require-hashes -r inbox-requirements.in
+PYTHONPATH=.build/inbox-python python3 -B -m unittest test_inbox test_policy
+install -m644 localpleb-inbox.service "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now localpleb-inbox
+bin/nginx -t -e stderr -p "$XDG_RUNTIME_DIR/localpleb-proxy/" -c "$PWD/nginx.conf"
+systemctl --user kill --kill-whom=main --signal=HUP localpleb-proxy
+curl -fsS -H 'Accept: application/nostr+json' https://nostr.read-books.org/inbox
 ```
 
 | Request | Expected result |
@@ -44,7 +80,7 @@ systemctl --user enable --now localpleb-market.service localpleb-proxy.service
 loginctl enable-linger "$USER"   # keep units running across logouts and reboots
 ```
 
-nginx forwards only `GET /` on `127.0.0.1:7788` —
+nginx forwards only `GET /` and `GET /inbox` on `127.0.0.1:7788` —
 WebSocket upgrades and NIP-11 (`Accept: application/nostr+json`) requests —
 and rate-limits them (see Limits). All other methods and paths get
 405/404. It forwards to strfry on
