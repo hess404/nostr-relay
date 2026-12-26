@@ -138,10 +138,43 @@ Limits); excess events are rejected with `rate-limited`.
 By default any seller can publish. To restrict listings and deletions, put
 one lowercase 64-character hex **public** key per line in `sellers.allow`.
 An empty file closes seller writes. Inbox announcements are not restricted
-to sellers. Use a separate inbox relay for messaging. No AUTH or mining
-is required. The policy filters kinds, not sensitive text in public fields.
+to sellers. Use a separate NIP-17 inbox relay for chat and escrow payment
+instructions. Public kind 5 means a listing deletion, never a funds
+withdrawal. The policy filters kinds, not sensitive text in public fields.
 Do not import arbitrary files with `strfry import`; direct database tools
 are outside the network write policy.
+
+### Optional authentication and soft proof of work
+
+Public reads and ordinary listings need no identity challenge. A seller
+can sign a listing with the NIP-70 `["-"]` tag to require a NIP-42
+session. strfry challenges that connection; after explicit user consent,
+sign kind 22242 for the challenge and `wss://nostr.read-books.org/`,
+then retry the **original** event on that socket. A reconnect needs new
+authorization. Authentication does not bypass the policy or rate limits.
+Local fixtures must use their own loopback `auth.serviceUrl`. Never use
+inbox authentication consent for the market.
+
+For NIP-13 the static minimum is zero. Only kinds 30017 and 30018 require
+work during bursts. Before each write, use the higher pressure of the
+two token buckets (all accepted publication kinds share those buckets):
+
+| Author tokens left | Global tokens left | Listing work |
+| --- | --- | --- |
+| 11 or more | 51 or more | none if both are in this tier |
+| 7 to <11 | 31 to <51 | 4 bits |
+| 4 to <7 | 16 to <31 | 8 bits |
+| 1 to <4 | 1 to <16 | 12 bits |
+| below 1 | below 1 | hard rate limit if either is empty |
+
+On `pow: difficulty N` either wait for refill and retry unchanged (four
+idle seconds fully refill both buckets), or obtain consent to mine and
+sign a replacement with one `["nonce","<decimal>","<target>"]` tag.
+The target must cover N, and the signed ID must have at least that many
+leading zero bits **and** meet its declared target. Proof rejections do
+not consume tokens. Work is never required on reads, listing deletions,
+inbox advertisements, reputation assertions or application descriptors.
+These controls limit accepted writes, not the cost of inbound traffic.
 
 ### Public reputation and application discovery
 

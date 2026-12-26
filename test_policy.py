@@ -68,23 +68,56 @@ class AllowedTests(unittest.TestCase):
 
 
 class PublicationLimitsTests(unittest.TestCase):
+    def test_work_steps_are_soft_but_cannot_override_hard_limits(self):
+        listing = dict(event(30018), id="000f" + "f" * 60)
+        with patch("policy.monotonic", return_value=0):
+            limits = policy.PublicationLimits()
+            for bits in [0] * 10 + [4] * 4 + [8] * 3 + [12] * 3:
+                if bits:
+                    self.assertEqual(limits.rejection(listing), f"pow: difficulty {bits}")
+                    proof = dict(listing, tags=[["nonce", "12", str(bits)]])
+                    self.assertEqual(limits.rejection(dict(proof, id="f" * 64)), f"pow: difficulty {bits}")
+                    self.assertIsNone(limits.rejection(proof))
+                else:
+                    self.assertIsNone(limits.rejection(listing))
+            self.assertTrue(limits.rejection(proof).startswith("rate-limited:"))
+        with patch("policy.monotonic", return_value=2.2):
+            self.assertIsNone(limits.rejection(listing))
+
+    def test_bursts_across_authors_and_exempt_listing_deletions(self):
+        with patch("policy.monotonic", return_value=0):
+            limits = policy.PublicationLimits()
+            for i in range(50):
+                self.assertIsNone(limits.rejection(event(30017, f"{i:064x}")))
+            self.assertEqual(limits.rejection(event(30018)), "pow: difficulty 4")
+            for kind in (5, 10050, 30382, 31989, 31990):
+                self.assertIsNone(limits.rejection(event(kind)))
+
+    def test_nonce_commitment_and_id_must_both_meet_target(self):
+        proof = dict(event(30017), id="00ff" + "f" * 60)
+        good = ["nonce", "1", "8"]
+        self.assertTrue(policy.valid_work(dict(proof, tags=[good]), 8))
+        for tags in ([good, good], [["nonce", "1", "4"]], [["nonce", "1", "9"]],
+                     [["nonce", "1"]], [["nonce", "x", "8"]]):
+            self.assertFalse(policy.valid_work(dict(proof, tags=tags), 8))
+
     def test_author_bucket_and_refill(self):
         with patch("policy.monotonic", return_value=0):
             limits = policy.PublicationLimits()
             author = "aa" * 32
             for _ in range(20):
-                self.assertTrue(limits.take(author))
-            self.assertFalse(limits.take(author))
-            self.assertTrue(limits.take("bb" * 32))
+                self.assertIsNone(limits.rejection(event(5, author)))
+            self.assertTrue(limits.rejection(event(5, author)).startswith("rate-limited:"))
+            self.assertIsNone(limits.rejection(event(5, "bb" * 32)))
         with patch("policy.monotonic", return_value=0.25):
-            self.assertTrue(limits.take(author))
+            self.assertIsNone(limits.rejection(event(5, author)))
 
     def test_global_bucket(self):
         with patch("policy.monotonic", return_value=0):
             limits = policy.PublicationLimits()
             for number in range(100):
-                self.assertTrue(limits.take(f"{number:064x}"))
-            self.assertFalse(limits.take(f"{100:064x}"))
+                self.assertIsNone(limits.rejection(event(5, f"{number:064x}")))
+            self.assertTrue(limits.rejection(event(5, f"{100:064x}")).startswith("rate-limited:"))
 
 
 if __name__ == "__main__":

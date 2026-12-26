@@ -79,25 +79,44 @@ def handler(event):
     return not event["content"] or isinstance(json.loads(event["content"]), dict)
 
 
+def valid_work(event, required):
+    # strfry has already verified that the ID commits to the signed nonce.
+    tags = [t for t in event["tags"] if t and t[0] == "nonce"]
+    if len(tags) != 1 or len(tags[0]) != 3:
+        return False
+    _, nonce, target = tags[0]
+    if not re.fullmatch("[0-9]{1,20}", nonce) or not re.fullmatch("[0-9]{1,3}", target):
+        return False
+    actual = 256 - int(event["id"], 16).bit_length()
+    return required <= int(target) <= actual
+
+
 class PublicationLimits:
     def __init__(self):
         self.global_bucket = (100, monotonic())
         self.authors = OrderedDict()
 
-    def take(self, pubkey):
+    def rejection(self, event):
+        pubkey = event["pubkey"]
         now = monotonic()
         tokens, last = self.global_bucket
         total = min(100, tokens + (now - last) * 25)
         tokens, last = self.authors.get(pubkey, (20, now))
         author = min(20, tokens + (now - last) * 5)
         if total < 1 or author < 1:
-            return False
+            return "rate-limited: slow down publications"
+        if event["kind"] in LISTINGS:
+            # Both buckets refill completely in 4s. A rejected retry spends no tokens.
+            remaining = min(author, (total + 4) / 5)
+            bits = 12 if remaining < 4 else 8 if remaining < 7 else 4 if remaining < 11 else 0
+            if bits and not valid_work(event, bits):
+                return f"pow: difficulty {bits}"
         self.global_bucket = (total - 1, now)
         self.authors[pubkey] = (author - 1, now)
         self.authors.move_to_end(pubkey)
         if len(self.authors) > 4096:
             self.authors.popitem(last=False)
-        return True
+        return None
 
 
 def allowed(event):
@@ -134,20 +153,20 @@ if __name__ == "__main__":
     limits = PublicationLimits()
     for line in sys.stdin:
         event_id = ""
-        limited = False
+        reason = None
         try:
             request = json.loads(line)
             event = request["event"]
             event_id = event["id"]
             accept = request["type"] == "new" and allowed(event)
-            if accept and not limits.take(event['pubkey']):
-                limited = True
-                accept = False
+            if accept:
+                reason = limits.rejection(event)
+                accept = reason is None
         except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError, RecursionError):
             accept = False
         result = {"id": event_id, "action": "accept" if accept else "reject"}
-        if limited:
-            result["msg"] = "rate-limited: slow down publications"
+        if reason:
+            result["msg"] = reason
         elif not accept:
             result["msg"] = "blocked: marketplace events only; check listing format and seller permission"
         print(json.dumps(result), flush=True)
