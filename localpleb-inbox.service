@@ -1,0 +1,17 @@
+[Unit]
+Description=LocalPleb encrypted delivery inbox
+
+[Service]
+WorkingDirectory=%h/nostr-relay
+Environment=PYTHONPATH=%h/nostr-relay/.build/inbox-python
+ExecStart=/usr/bin/python3 -B %h/nostr-relay/inbox.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+MemoryMax=384M
+TasksMax=32
+
+[Install]
+WantedBy=default.target

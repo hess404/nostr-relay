@@ -1,7 +1,7 @@
 # nostr.read-books.org marketplace relay
 
 One persistent [strfry](https://github.com/hoytech/strfry) relay for public
-marketplace events, fronted by a hardened nginx reverse proxy. No Bitcoin
+marketplace events and a separate encrypted inbox behind nginx. No Bitcoin
 node, wallet, mediator, `.env`, GitHub token or LocalPleb checkout is
 needed to run it.
 
@@ -13,7 +13,39 @@ LAN listener. No router port forwarding is required.
 
 ```text
 HTTPS / WSS -> No-IP (TLS termination) -> nginx 127.0.0.1:7788
-            -> strfry 127.0.0.1:7789 -> write policy -> LMDB data/
+            /      -> strfry 127.0.0.1:7789 -> write policy -> LMDB data/
+            /inbox -> LocalPleb Inbox 127.0.0.1:7790 -> separate SQLite store
+```
+
+## LocalPleb Inbox
+
+The exact endpoint is `wss://nostr.read-books.org/inbox` (no trailing
+slash). It accepts public replaceable kind 10050 lists and signed kind
+1059 gift wraps. Only the recipient can subscribe to its own `#p` filter:
+unauthenticated reads receive `AUTH` and `CLOSED`. Answer with kind 22242
+bound to the full inbox URL and challenge, wait for matching `OK`, then
+resubscribe. Writes do not require sender AUTH. COUNT, broad reads,
+plaintext messages, marketplace events and AUTH as EVENT are not supported.
+The aggregate write bucket starts at 60, refills at 10/s, and requests
+4/8/12 proof bits on gift wraps under pressure.
+
+Gift wraps expire at the earlier of first receipt plus 30 days and a signed
+NIP-40 expiration. Duplicate submissions do not extend the deadline. Expired
+rows are excluded immediately and purged every minute while running.
+The store is `~/.local/share/localpleb-inbox/delivery.sqlite3`, separate
+from the marketplace database and its archive. Do not back up this spool
+with the market. List announcements are not subject to the wrap TTL.
+The server sees recipient keys, timing, connection metadata and encrypted
+payload sizes. This is delivery storage, not a wallet recovery service.
+
+Prepare the inbox dependencies on the Linux x86-64 relay host with
+Python 3.12 and websockets 10.4, then install the services below:
+
+```sh
+cd ~/nostr-relay
+python3 -m pip install --target .build/inbox-python --no-deps --only-binary=:all: \
+  --require-hashes -r inbox-requirements.in
+PYTHONPATH=.build/inbox-python python3 -B -m unittest test_inbox test_policy
 ```
 
 | Request | Expected result |
@@ -25,26 +57,42 @@ HTTPS / WSS -> No-IP (TLS termination) -> nginx 127.0.0.1:7788
 | POST `/` | 405 |
 | Local `http://127.0.0.1:7789/metrics` | 200, private to this host |
 
-## Start on this machine
+## Startup and reboot recovery
 
-The native binaries are already prepared in this checkout (`bin/strfry`,
-`bin/nginx`). Two systemd **user** units run the stack:
+The deployed host is configured to start all four services at boot without
+an interactive login. No-IP runs as a system service. The other three run
+under the checkout owner's systemd user manager, which starts at boot
+because `Linger=yes`. All four use `Restart=on-failure`.
 
-- `localpleb-market.service` — strfry on loopback **`127.0.0.1:7789`** (private backend)
-- `localpleb-proxy.service` — nginx on loopback **`127.0.0.1:7788`** (public edge)
+| Unit | Scope | Role | Restart delay |
+| --- | --- | --- | --- |
+| `noip-client.service` | System | TLS tunnel to nginx | 5 s |
+| `localpleb-proxy.service` | User | nginx on `127.0.0.1:7788` | 3 s |
+| `localpleb-market.service` | User | strfry on `127.0.0.1:7789` | 5 s |
+| `localpleb-inbox.service` | User | Python inbox on `127.0.0.1:7790` | 5 s |
 
-Install and start both as an ordinary user:
+The marketplace runs **strfry**, not `nak`. Neither the Bitcoin Regtest
+node nor the escrow mediator is part of this stack. A reboot reuses the
+marketplace LMDB in `~/nostr-relay/data/` and the separate inbox SQLite
+database in `~/.local/share/localpleb-inbox/delivery.sqlite3`.
+
+For initial setup, prepare `bin/strfry`, `bin/nginx` and the inbox
+dependencies first. Run as the checkout owner:
 
 ```sh
 cd ~/nostr-relay
 mkdir -p ~/.config/systemd/user
-install -m644 localpleb-market.service localpleb-proxy.service ~/.config/systemd/user/
+install -m644 localpleb-market.service localpleb-inbox.service localpleb-proxy.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now localpleb-market.service localpleb-proxy.service
+systemctl --user enable --now localpleb-market localpleb-inbox localpleb-proxy
 loginctl enable-linger "$USER"   # keep units running across logouts and reboots
 ```
 
-nginx forwards only `GET /` on `127.0.0.1:7788` —
+After installing and configuring the No-IP client, an administrator can
+enable it with `systemctl enable --now noip-client.service`. Do not repeat
+the installation steps after a normal reboot.
+
+nginx forwards only `GET /` and `GET /inbox` on `127.0.0.1:7788` —
 WebSocket upgrades and NIP-11 (`Accept: application/nostr+json`) requests —
 and rate-limits them (see Limits). All other methods and paths get
 405/404. It forwards to strfry on
@@ -295,7 +343,7 @@ buckets are in memory and reset when the plugin restarts.
 
 ## Public deployment
 
-Both listeners stay on loopback. A TLS tunnel (for example a No-IP
+All three listeners stay on loopback. A TLS tunnel (for example a No-IP
 connection terminated by the provider) forwards `nostr.read-books.org`
 HTTPS/WSS to nginx on `127.0.0.1:7788`; nginx is the only component the
 tunnel ever reaches, and strfry on `127.0.0.1:7789` is never exposed
@@ -315,30 +363,52 @@ can ever be published through the proxy. For a simple backup stop
 
 Set the `nohuman` tunnel target in the No-IP dashboard to HTTP on
 `127.0.0.1:7788`. The local client fetches account settings automatically.
-Check startup and logs as the user that owns the checkout:
+
+After a reboot, check both public endpoints from another machine **before
+logging in to the relay host**. This verifies that a login was not needed
+to start the user services. Both requests should return HTTP 200 and
+NIP-11 relay information:
+
+```sh
+curl -fsS -H 'Accept: application/nostr+json' https://nostr.read-books.org/ | python3 -m json.tool
+curl -fsS -H 'Accept: application/nostr+json' https://nostr.read-books.org/inbox | python3 -m json.tool
+```
+
+Then check startup and current-boot logs as the user that owns the checkout:
 
 ```sh
 noip status
 systemctl is-enabled noip-client
-systemctl --user is-enabled localpleb-market localpleb-proxy
-systemctl --user is-active localpleb-market localpleb-proxy
+systemctl is-active noip-client
+systemctl --user is-enabled localpleb-market localpleb-inbox localpleb-proxy
+systemctl --user is-active localpleb-market localpleb-inbox localpleb-proxy
 loginctl show-user "$USER" -p Linger
-journalctl --user -u localpleb-market -u localpleb-proxy -n 50 --no-pager
+journalctl -b -u noip-client -n 50 --no-pager
+journalctl --user -b -u localpleb-market -u localpleb-inbox -u localpleb-proxy -n 50 --no-pager
 ```
 
-Both user services should be enabled and active, with `Linger=yes` for boot
-without login. After changing the backend config, run `systemctl --user
-restart localpleb-market`. For nginx, run the `bin/nginx -t` command above
-first, then `systemctl --user restart localpleb-proxy`. Restarts disconnect
-active clients. A 502 is not the intentional browser 404: check the tunnel
-target and both services. On this host the strfry binary uses libraries in
+Expect `enabled` and `active` for each unit and `Linger=yes` for the owner.
+If only `/inbox` fails, check `localpleb-inbox`; if only `/` fails, check
+`localpleb-market`. If both fail, check the No-IP tunnel and nginx first.
+
+After changing the backend config, run `systemctl --user restart localpleb-market`.
+Restarts disconnect active clients. For nginx configuration changes, test
+the configuration before reloading the running proxy:
+
+```sh
+cd ~/nostr-relay
+bin/nginx -t -e stderr -p "$XDG_RUNTIME_DIR/localpleb-proxy/" -c "$PWD/nginx.conf" &&
+  systemctl --user kill --kill-whom=main --signal=HUP localpleb-proxy
+```
+
+A 502 is not the intentional browser 404: check the tunnel target, nginx
+and the affected backend. On this host the strfry binary uses libraries in
 `.build/deps/`; keep that directory alongside `bin/` and `data/`. Update
 privately extracted binaries and libraries when security updates ship.
 
-Read-only public checks (no products are published):
+Additional read-only public checks (no products are published):
 
 ```sh
-curl -fsS -H 'Accept: application/nostr+json' https://nostr.read-books.org/ | python3 -m json.tool
 curl -sS -o /dev/null -w '%{http_code}\n' https://nostr.read-books.org/metrics
 python3 - <<'PY'
 import asyncio
