@@ -1,6 +1,6 @@
 # nostr.read-books.org marketplace relay
 
-One persistent [strfry](https://github.com/hoytech/strfry) relay for public
+One persistent [strfry fork](https://github.com/Mrwh0/strfry) for public
 marketplace events and a separate encrypted inbox behind nginx. No Bitcoin
 node, wallet, mediator, `.env`, GitHub token or LocalPleb checkout is
 needed to run it.
@@ -16,6 +16,15 @@ HTTPS / WSS -> No-IP (TLS termination) -> nginx 127.0.0.1:7788
             /      -> strfry 127.0.0.1:7789 -> write policy -> LMDB data/
             /inbox -> LocalPleb Inbox 127.0.0.1:7790 -> separate SQLite store
 ```
+
+## Product search
+
+The marketplace indexes kind 30018 in LMDB. NIP-11 advertises 50 when
+the initial backfill is complete. During startup, retry the NIP-11 read
+before testing full-text search. Exact `#t` lookups and issuer-scoped
+NIP-85 `#d` lookups do not depend on the text index. The inbox is separate.
+Run `./bin/strfry --config=./strfry.conf search_index_stats` to inspect
+the index. See the [fork's search documentation](https://github.com/Mrwh0/strfry/blob/e46ed5f0d7c883f96614235a693ca9a3422c7234/docs/search.md).
 
 ## LocalPleb Inbox
 
@@ -139,7 +148,7 @@ server with rehearsal listings.
 ## New machine (Debian/Ubuntu, 64-bit)
 
 The binaries, database and local settings are not committed. Install the
-dependencies and build the pinned upstream revision as an ordinary user:
+dependencies and build the pinned fork revision as an ordinary user:
 
 ```sh
 sudo apt update
@@ -150,7 +159,7 @@ sudo apt install -y git ca-certificates g++ make perl pkg-config libssl-dev \
 ```
 
 `JOBS=1 ./build.sh` reduces memory pressure. Source and build products stay
-in `.build/` and `bin/`. Review `build.sh` before changing the upstream commit.
+in `.build/` and `bin/`. Review `build.sh` before changing the pinned commit.
 
 For the proxy, either `sudo apt install -y nginx` and copy
 `/usr/sbin/nginx` to `bin/nginx`, or without sudo download and extract the
@@ -231,6 +240,8 @@ not a review endpoint. The mediator rebuilds totals from verified escrow
 outcomes and existing settlement records, **never** by incrementing the last
 relay total. No additional ratings database or signing key. A relay signature
 check authenticates the publisher, not the underlying trade or its network.
+The mediator decides which operations count. One trader has one assertion
+per issuer, independent of the wallet or settlement chain.
 
 Install `mediators.allow` and `handlers.allow` in the checkout on the relay
 and each backup host. One lowercase 64-hex **public** key per line. Never
@@ -239,7 +250,15 @@ empty files deny that class of writes. Keep the two roles separate.
 The plugin rereads the files for each relevant write. Revoking an issuer
 stops new publications; it does not erase previously distributed data.
 
-For NIP-85 use the selected mediator's **Nostr** public key. Query:
+For NIP-85 use the selected mediator's **Nostr** public key. The app
+uses two filters on one marketplace subscription. Keep it open after
+EOSE for live updates. A product cursor must not restrict the ratings.
+
+```json
+["REQ","market",{"kinds":[30018],"limit":100},{"kinds":[30382],"authors":["<mediator hex>"],"limit":1000}]
+```
+
+For a one-off lookup of a single trader:
 
 ```json
 ["REQ","scores",{"kinds":[30382],"authors":["<mediator hex>"],"#d":["<trader hex>"]}]
@@ -248,25 +267,25 @@ For NIP-85 use the selected mediator's **Nostr** public key. Query:
 Send `["CLOSE","scores"]` after EOSE. Verify the event ID, signature,
 expected issuer and tags locally. Select the newest valid event per
 issuer and trader (lowest event ID on ties), not a sum across relays.
-Reject future or stale (>30 days) scores. The relay itself keeps the last
+Reject future or stale (30 days or older) scores. The relay itself keeps the last
 addressable event in LMDB until replacement.
 
 The accepted profile uses empty content and these exact two-element tags:
 
 ```json
 [["d","<trader hex>"],["localpleb_policy","cooperation-v1"],
- ["localpleb_network","mainnet"],["localpleb_positive","750"],
+ ["localpleb_positive","750"],
  ["localpleb_negative","15"],["localpleb_trades","765"],["rank","98"]]
 ```
 
 `localpleb_*` are application extensions. Trades = positive + negative.
 Round the positive percentage half up, capped at 99 if any loss exists.
 Zero trades retracts the score: omit `rank`. No orders, counterparties,
-payment details, messages or extra tags. The signed mainnet marker is
-mandatory here. Existing Regtest events lack it and cannot be forwarded.
-Do not relabel a test event. The current pilot does **not** sign live
-scores. A future live publisher must verify mainnet settlements, enrollment
-and reorgs before signing with that marker. Counts reveal trading activity.
+payment details, messages, network markers or extra tags. `d` is the raw
+hex key encoded by the trader's npub. Development totals may include
+Regtest and Testnet3; they are not proof of real-money volume. Counts
+reveal trading activity. Legacy network-tagged events must be replaced by
+their issuer before they can pass this policy's archive restore checks.
 
 For NIP-89, allow an independent application publisher only after its web
 handler exists. Descriptors need one `d`, `k` values 30017/30018 and HTTPS

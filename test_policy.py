@@ -14,7 +14,7 @@ def event(kind, pubkey="aa" * 32, content="", tags=None):
 class AllowedTests(unittest.TestCase):
     def test_approved_mediator_only_public_aggregates_and_retractions(self):
         tags = [["d", "bb" * 32], ["localpleb_policy", "cooperation-v1"],
-                ["localpleb_network", "mainnet"], ["localpleb_positive", "750"],
+                ["localpleb_positive", "750"],
                 ["localpleb_negative", "15"], ["localpleb_trades", "765"], ["rank", "98"]]
         with patch.object(policy, "MEDIATORS") as keys:
             keys.is_file.return_value = False
@@ -25,11 +25,12 @@ class AllowedTests(unittest.TestCase):
             self.assertFalse(policy.allowed(event(30382, pubkey="cc" * 32, tags=tags)))
             self.assertFalse(policy.allowed(event(30382, content="case", tags=tags)))
             for bad in (tags + [tags[0]], tags + [["p", "cc" * 32]], tags[:2] + tags[3:],
-                        tags[:2] + [["localpleb_network", "regtest"]] + tags[3:],
+                        tags + [["localpleb_network", "regtest"]], tags + [["localpleb_network", "mainnet"]],
+                        [["d", "regtest:" + "bb" * 32]] + tags[1:], [["d", "aa" * 32]] + tags[1:],
                         tags[:-1] + [["rank", "99"]], tags[:-2] + [["localpleb_trades", "764"], tags[-1]]):
                 self.assertFalse(policy.allowed(event(30382, tags=bad)))
             for positive, negative, rank in [(0, 0, None), (0, 1, 0), (1, 0, 100), (999, 1, 99), (1, 7, 13)]:
-                counts = tags[:3] + [["localpleb_positive", str(positive)], ["localpleb_negative", str(negative)],
+                counts = tags[:2] + [["localpleb_positive", str(positive)], ["localpleb_negative", str(negative)],
                                      ["localpleb_trades", str(positive + negative)]]
                 if rank is not None:
                     counts.append(["rank", str(rank)])

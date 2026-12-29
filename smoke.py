@@ -76,26 +76,33 @@ async def metadata(ws, work):
     common = [["d", subject], ["localpleb_policy", "cooperation-v1"],
               ["localpleb_positive", "750"], ["localpleb_negative", "15"],
               ["localpleb_trades", "765"], ["rank", "98"]]
-    rating = sign(30382, "", *common, ["localpleb_network", "mainnet"])
+    rating = sign(30382, "", *common)
     app = sign(31990, '{"name":"Fixture"}', ["d", "store"], ["k", "30018"],
                ["web", "https://no-humans.org/p/<bech32>"])
     recommendation = sign(31989, "", ["d", "30018"], ["a", f"31990:{app['pubkey']}:store"])
     await send(ws, rating, False)
     (work / "mediators.allow").write_text(rating["pubkey"] + "\n")
-    await send(ws, sign(30382, "", *common), False)
+    await send(ws, sign(30382, "", *common, ["localpleb_network", "mainnet"]), False)
     earlier = sign(30382, "", ["d", subject], ["localpleb_policy", "cooperation-v1"],
                    ["localpleb_positive", "749"], ["localpleb_negative", "15"],
-                   ["localpleb_trades", "764"], ["rank", "98"], ["localpleb_network", "mainnet"],
+                   ["localpleb_trades", "764"], ["rank", "98"],
                    created_at=int(time()) - 60)
     await send(ws, earlier, True)
     await send(ws, rating, True)
-    await send(ws, sign(30382, "", ["d", "cc" * 32], *common[1:-1], ["rank", "99"],
-                        ["localpleb_network", "mainnet"]), False)
+    await send(ws, sign(30382, "", ["d", "cc" * 32], *common[1:-1], ["rank", "99"]), False)
     await send(ws, app, False)
     (work / "handlers.allow").write_text(app["pubkey"] + "\n")
     await send(ws, app, True)
     await send(ws, recommendation, True)
     return sorted([rating, app, recommendation], key=lambda e: e["id"])
+
+
+async def check_search(ws, term, expected):
+    await ws.send(json.dumps(["REQ", "search", {"kinds": [30018], "search": term, "limit": 100}]))
+    if expected:
+        assert json.loads(await asyncio.wait_for(ws.recv(), 5)) == ["EVENT", "search", expected]
+    assert json.loads(await asyncio.wait_for(ws.recv(), 5)) == ["EOSE", "search"]
+    await ws.send('["CLOSE","search"]')
 
 
 async def check(work, port, restart):
@@ -109,11 +116,13 @@ async def check(work, port, restart):
                     info = json.load(response)
                     assert info["name"] == "nostr.read-books.org"
                     assert {13, 42, 70, 85, 89} <= set(info["supported_nips"])
-                break
+                if 50 in info["supported_nips"]:
+                    break
             except OSError:
-                await asyncio.sleep(0.05)
+                pass
+            await asyncio.sleep(0.05)
         else:
-            raise TimeoutError("Relay did not start")
+            raise TimeoutError("Relay did not advertise NIP-50")
         async with websockets.connect(f"ws://127.0.0.1:{port}/") as ws:
             if not restart:
                 stall = sign(30017, '{"id":"tea","name":"Tea","currency":"SAT"}', ["d", "tea"])
@@ -121,6 +130,8 @@ async def check(work, port, restart):
                                ["d", "t"])
                 await send(ws, stall, True)
                 await send(ws, product, True)
+                await check_search(ws, "black", product)
+                await check_search(ws, "unrelated", None)
                 await send(ws, sign(10050, "", ["relay", "wss://inbox.example"]), True)
                 (work / "sellers.allow").write_text("")
                 await send(ws, sign(30017, '{"id":"b","name":"B","currency":"SAT"}', ["d", "b"]), False)
@@ -141,7 +152,9 @@ async def check(work, port, restart):
             assert sorted(row["kind"] for row in rows) == [30017, 30018]
             await ws.send('["CLOSE","shop"]')
             product = next(row for row in rows if row["kind"] == 30018)
+            await check_search(ws, "black", product)
             await send(ws, sign(5, "", ["e", product["id"]], ["k", "30018"]), True)
+            await check_search(ws, "black", None)
             await protected_burst(ws, port)
     finally:
         server.terminate()
@@ -180,4 +193,4 @@ if __name__ == "__main__":
                 raise AssertionError("Recovered an invalid signature")
         finally:
             os.chdir(ROOT)
-        print("PASS: NIP-13/42/70/85/89, private rejection, restart, recovery and listing deletion")
+        print("PASS: NIP-13/42/50/70/85/89, private rejection, restart, recovery and listing deletion")
