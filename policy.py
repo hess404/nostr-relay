@@ -24,14 +24,13 @@ def approved(path, key):
 
 
 def assertion(event):
-    # Public and practice assertions must be distinguishable even with the same mediator.
+    # The mediator decides which settlements count. The subject is always the trader's key.
     tags = event["tags"]
     if event["content"] or any(len(t) != 2 for t in tags):
         return False
     values = dict(tags)
     if (len(values) != len(tags) or not KEY.fullmatch(values.get("d", "")) or
-            values["d"] == event["pubkey"] or values.get("localpleb_policy") != "cooperation-v1" or
-            values.get("localpleb_network") != "mainnet"):
+            values["d"] == event["pubkey"] or values.get("localpleb_policy") != "cooperation-v1"):
         return False
     counts = [values.get("localpleb_" + name, "") for name in ("positive", "negative")]
     if not all(re.fullmatch("0|[1-9][0-9]{0,9}", c) for c in counts):
@@ -41,9 +40,9 @@ def assertion(event):
     if max(positive, negative) > 2147483647 or values.get("localpleb_trades") != str(trades):
         return False
     if not trades:
-        return len(tags) == 6 and "rank" not in values
+        return len(tags) == 5 and "rank" not in values
     rank = 100 if not negative else min(99, (100 * positive + trades // 2) // trades)
-    return len(tags) == 7 and values.get("rank") == str(rank)
+    return len(tags) == 6 and values.get("rank") == str(rank)
 
 
 def handler(event):
