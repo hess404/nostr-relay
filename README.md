@@ -1,6 +1,6 @@
 # nostr.read-books.org marketplace relay
 
-One persistent [strfry](https://github.com/hoytech/strfry) relay for public
+One persistent [strfry fork](https://github.com/Mrwh0/strfry) for public
 marketplace events and a separate encrypted inbox behind nginx. No Bitcoin
 node, wallet, mediator, `.env`, GitHub token or LocalPleb checkout is
 needed to run it.
@@ -16,6 +16,15 @@ HTTPS / WSS -> No-IP (TLS termination) -> nginx 127.0.0.1:7788
             /      -> strfry 127.0.0.1:7789 -> write policy -> LMDB data/
             /inbox -> LocalPleb Inbox 127.0.0.1:7790 -> separate SQLite store
 ```
+
+## Product search
+
+The marketplace indexes kind 30018 in LMDB. NIP-11 advertises 50 when
+the initial backfill is complete. During startup, retry the NIP-11 read
+before testing full-text search. Exact `#t` lookups and issuer-scoped
+NIP-85 `#d` lookups do not depend on the text index. The inbox is separate.
+Run `./bin/strfry --config=./strfry.conf search_index_stats` to inspect
+the index. See the [fork's search documentation](https://github.com/Mrwh0/strfry/blob/e46ed5f0d7c883f96614235a693ca9a3422c7234/docs/search.md).
 
 ## LocalPleb Inbox
 
@@ -139,7 +148,7 @@ server with rehearsal listings.
 ## New machine (Debian/Ubuntu, 64-bit)
 
 The binaries, database and local settings are not committed. Install the
-dependencies and build the pinned upstream revision as an ordinary user:
+dependencies and build the pinned fork revision as an ordinary user:
 
 ```sh
 sudo apt update
@@ -150,7 +159,7 @@ sudo apt install -y git ca-certificates g++ make perl pkg-config libssl-dev \
 ```
 
 `JOBS=1 ./build.sh` reduces memory pressure. Source and build products stay
-in `.build/` and `bin/`. Review `build.sh` before changing the upstream commit.
+in `.build/` and `bin/`. Review `build.sh` before changing the pinned commit.
 
 For the proxy, either `sudo apt install -y nginx` and copy
 `/usr/sbin/nginx` to `bin/nginx`, or without sudo download and extract the
